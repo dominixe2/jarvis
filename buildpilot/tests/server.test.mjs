@@ -188,24 +188,24 @@ test('creates a redacted job view and requires explicit human approval', async (
 })
 
 
-test('requires an allowed Origin to match the exact loopback Host alias', async () => {
+test('requires an allowed Origin to match the exact loopback Host alias in both directions', async () => {
   const port = new URL(baseUrl).port
-  const mismatch = await request('/health', {
-    headers: {
-      ...auth,
-      host: '127.0.0.1:' + port,
-      origin: 'http://localhost:' + port,
-    },
-  })
-  assert.equal(mismatch.status, 403)
-  assert.equal(mismatch.json().error, 'Origin not allowed.')
+  const mismatches = [
+    { host: '127.0.0.1:' + port, origin: 'http://localhost:' + port },
+    { host: 'localhost:' + port, origin: 'http://127.0.0.1:' + port },
+  ]
 
-  const matching = await request('/health', {
-    headers: {
-      ...auth,
-      host: '127.0.0.1:' + port,
-      origin: 'http://127.0.0.1:' + port,
-    },
-  })
-  assert.equal(matching.status, 200)
+  for (const headers of mismatches) {
+    const response = await request('/health', { headers: { ...auth, ...headers } })
+    assert.equal(response.status, 403)
+    assert.equal(response.json().error, 'Origin not allowed.')
+  }
+
+  const matchingAliases = ['127.0.0.1', 'localhost']
+  for (const alias of matchingAliases) {
+    const response = await request('/health', {
+      headers: { ...auth, host: alias + ':' + port, origin: 'http://' + alias + ':' + port },
+    })
+    assert.equal(response.status, 200)
+  }
 })
