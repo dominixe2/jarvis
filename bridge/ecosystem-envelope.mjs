@@ -4,7 +4,7 @@ const MODULES = new Set(["micro-helper", "jarvis", "vantaeon-os"]);
 const AUDIENCES = MODULES;
 const IDENTIFIER = /^[a-z][a-z0-9_.-]{1,95}$/;
 const NONCE = /^[A-Za-z0-9_-]{22,128}$/;
-const SHA256 = /^[a-f0-9]{64}$/;
+const SHA256 = /^[a-f0-9]{64}$/;\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\nconst ENVELOPE_KEYS = new Set(["version", "request_id", "issued_at", "expires_at", "nonce", "issuer", "audience", "capability", "operation", "resource", "arguments_sha256", "requested_risk", "approval_reference", "signature"]);
 
 function canonicalize(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -13,7 +13,7 @@ function canonicalize(value) {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalize(value[key])}`).join(",")}}`;
 }
 
-function validString(value, max) {
+function hasOnlyKeys(value, allowed) {\n  return Object.keys(value).every((key) => allowed.has(key));\n}\n\nfunction validString(value, max) {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
@@ -48,7 +48,7 @@ export async function verifyActionEnvelope(
       expiresAt <= issuedAt || expiresAt - issuedAt > maxLifetimeMs) return fail("invalid_time_window");
 
   const signature = envelope.signature;
-  if (!signature || signature.algorithm !== "Ed25519" ||
+  if (!signature || typeof signature !== "object" || Array.isArray(signature) || !hasOnlyKeys(signature, new Set(["algorithm", "key_id", "value"])) || signature.algorithm !== "Ed25519" ||
       !validString(signature.key_id, 128) ||
       typeof signature.value !== "string" ||
       !/^[A-Za-z0-9_-]{80,128}$/.test(signature.value)) return fail("invalid_signature_metadata");
