@@ -24,8 +24,6 @@ function makeEnvelope(overrides = {}) {
     requested_risk: "low",
     ...overrides,
   };
-  const signature = sign(null, Buffer.from(JSON.stringify(base, Object.keys(base).sort())), privateKey).toString("base64url");
-  // Use the same recursive canonicalizer as RFC 8785 for this flat test payload.
   const canonical = (value) => value === null || typeof value !== "object"
     ? JSON.stringify(value)
     : Array.isArray(value) ? `[${value.map(canonical).join(",")}]`
