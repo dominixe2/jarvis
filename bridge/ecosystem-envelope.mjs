@@ -1,0 +1,101 @@
+import { createHash, verify as verifySignature } from "node:crypto";
+
+const MODULES = new Set(["micro-helper", "jarvis", "vantaeon-os"]);
+const AUDIENCES = MODULES;
+const IDENTIFIER = /^[a-z][a-z0-9_.-]{1,95}$/;
+const NONCE = /^[A-Za-z0-9_-]{22,128}$/;
+const SHA256 = /^[a-f0-9]{64}$/;\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\nconst ENVELOPE_KEYS = new Set(["version", "request_id", "issued_at", "expires_at", "nonce", "issuer", "audience", "capability", "operation", "resource", "arguments_sha256", "requested_risk", "approval_reference", "signature"]);
+
+function canonicalize(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalize).join(",")}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalize(value[key])}`).join(",")}}`;
+}
+
+function hasOnlyKeys(value, allowed) {\n  return Object.keys(value).every((key) => allowed.has(key));\n}\n\nfunction validString(value, max) {
+  return typeof value === "string" && value.length > 0 && value.length <= max;
+}
+
+/**
+ * Verify the signed transport envelope only. This function does NOT authorize
+ * the requested capability; callers must apply their own local trust policy.
+ *
+ * resolvePublicKey(keyId, deviceId, module) -> KeyObject | PEM
+ * consumeNonce(deviceId, nonce, expiresAtMs) -> Promise<boolean> (atomic, durable)
+ */
+export async function verifyActionEnvelope(
+  envelope,
+  { resolvePublicKey, consumeNonce, audience, argumentsBytes, now = Date.now(), maxLifetimeMs = 60_000 } = {},
+) {
+  const fail = (code) => ({ ok: false, code });
+  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) return fail("invalid_envelope");
+  if (typeof resolvePublicKey !== "function" || typeof consumeNonce !== "function") return fail("verifier_not_configured");
+  if (envelope.version !== 1 || !validString(envelope.request_id, 64)) return fail("invalid_version_or_request_id");
+
+  const issuer = envelope.issuer;
+  if (!issuer || !validString(issuer.device_id, 128) || !MODULES.has(issuer.module)) return fail("invalid_issuer");
+  if (!AUDIENCES.has(envelope.audience) || envelope.audience !== audience) return fail("wrong_audience");
+  if (!validString(envelope.capability, 96) || !IDENTIFIER.test(envelope.capability)) return fail("invalid_capability");
+  if (!validString(envelope.operation, 96) || !IDENTIFIER.test(envelope.operation)) return fail("invalid_operation");
+  if (!validString(envelope.resource, 512) || !SHA256.test(envelope.arguments_sha256)) return fail("invalid_resource_or_digest");
+  if (!NONCE.test(envelope.nonce)) return fail("invalid_nonce");
+
+  const issuedAt = Date.parse(envelope.issued_at);
+  const expiresAt = Date.parse(envelope.expires_at);
+  if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt) ||
+      issuedAt > now + 30_000 || expiresAt <= now ||
+      expiresAt <= issuedAt || expiresAt - issuedAt > maxLifetimeMs) return fail("invalid_time_window");
+
+  const signature = envelope.signature;
+  if (!signature || typeof signature !== "object" || Array.isArray(signature) || !hasOnlyKeys(signature, new Set(["algorithm", "key_id", "value"])) || signature.algorithm !== "Ed25519" ||
+      !validString(signature.key_id, 128) ||
+      typeof signature.value !== "string" ||
+      !/^[A-Za-z0-9_-]{80,128}$/.test(signature.value)) return fail("invalid_signature_metadata");
+
+  if (!(typeof argumentsBytes === "string" || Buffer.isBuffer(argumentsBytes) || argumentsBytes instanceof Uint8Array)) {
+    return fail("missing_arguments");
+  }
+  const digest = createHash("sha256").update(argumentsBytes).digest("hex");
+  if (digest !== envelope.arguments_sha256) return fail("arguments_digest_mismatch");
+
+  let publicKey;
+  try {
+    publicKey = await resolvePublicKey(signature.key_id, issuer.device_id, issuer.module);
+  } catch {
+    return fail("key_lookup_failed");
+  }
+  if (!publicKey) return fail("unknown_signing_key");
+
+  const unsigned = { ...envelope };
+  delete unsigned.signature;
+  let valid = false;
+  try {
+    const sigBytes = Buffer.from(signature.value, "base64url");
+    valid = sigBytes.length === 64 &&
+      sigBytes.toString("base64url") === signature.value &&
+      verifySignature(null, Buffer.from(canonicalize(unsigned)), publicKey, sigBytes);
+  } catch {
+    valid = false;
+  }
+  if (!valid) return fail("invalid_signature");
+
+  let nonceAccepted = false;
+  try {
+    nonceAccepted = await consumeNonce(issuer.device_id, envelope.nonce, expiresAt);
+  } catch {
+    return fail("replay_store_unavailable");
+  }
+  if (!nonceAccepted) return fail("replayed_nonce");
+
+  return {
+    ok: true,
+    principal: { deviceId: issuer.device_id, module: issuer.module },
+    capability: envelope.capability,
+    operation: envelope.operation,
+    resource: envelope.resource,
+    requestId: envelope.request_id,
+    // This value is informational only; the caller must recompute risk.
+    requestedRisk: envelope.requested_risk ?? null,
+  };
+}

@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import { verifyActionEnvelope } from "../bridge/ecosystem-envelope.mjs";
+
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const args = Buffer.from('{"text":"hello"}');
+const now = Date.now();
+const seen = new Set();
+
+function makeEnvelope(overrides = {}) {
+  const base = {
+    version: 1,
+    request_id: randomUUID(),
+    issued_at: new Date(now - 1000).toISOString(),
+    expires_at: new Date(now + 20_000).toISOString(),
+    nonce: randomBytes(24).toString("base64url"),
+    issuer: { device_id: "phone-01", module: "micro-helper" },
+    audience: "jarvis",
+    capability: "assistant.read",
+    operation: "workspace.inspect",
+    resource: "workspace:demo",
+    arguments_sha256: createHash("sha256").update(args).digest("hex"),
+    requested_risk: "low",
+    ...overrides,
+  };
+  const canonical = (value) => value === null || typeof value !== "object"
+    ? JSON.stringify(value)
+    : Array.isArray(value) ? `[${value.map(canonical).join(",")}]`
+      : `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+  const value = sign(null, Buffer.from(canonical(base)), privateKey).toString("base64url");
+  return { ...base, signature: { algorithm: "Ed25519", key_id: "phone-key-1", value } };
+}
+
+async function verify(envelope, options = {}) {
+  return verifyActionEnvelope(envelope, {
+    audience: "jarvis",
+    argumentsBytes: args,
+    now,
+    resolvePublicKey: async (keyId, deviceId, module) =>
+      keyId === "phone-key-1" && deviceId === "phone-01" && module === "micro-helper" ? publicKey : null,
+    consumeNonce: async (deviceId, nonce) => {
+      const key = deviceId + ":" + nonce;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    },
+    ...options,
+  });
+}
+
+test("accepts a valid signed request but returns no authorization decision", async () => {
+  const result = await verify(makeEnvelope());
+  assert.equal(result.ok, true);
+  assert.equal(result.principal.deviceId, "phone-01");
+  assert.equal(result.requestedRisk, "low");
+  assert.equal("authorized" in result, false);
+});
+
+test("rejects a request for another module", async () => {
+  assert.deepEqual(await verify(makeEnvelope({ audience: "vantaeon-os" })), { ok: false, code: "wrong_audience" });
+});
+
+test("rejects changed arguments before consuming a nonce", async () => {
+  const result = await verify(makeEnvelope(), { argumentsBytes: Buffer.from("tampered") });
+  assert.equal(result.code, "arguments_digest_mismatch");
+});
+
+test("rejects expired envelopes", async () => {
+  const result = await verify(makeEnvelope({ expires_at: new Date(now - 1).toISOString() }));
+  assert.equal(result.code, "invalid_time_window");
+});
+
+test("rejects replayed nonces", async () => {
+  const envelope = makeEnvelope();
+  assert.equal((await verify(envelope)).ok, true);
+  assert.deepEqual(await verify(envelope), { ok: false, code: "replayed_nonce" });
+});
+
+test("rejects tampered signed metadata", async () => {
+  const envelope = makeEnvelope();
+  envelope.resource = "workspace:other";
+  assert.deepEqual(await verify(envelope), { ok: false, code: "invalid_signature" });
+});
+
+test("fails closed when replay storage is unavailable", async () => {
+  const result = await verify(makeEnvelope(), { consumeNonce: async () => { throw new Error("offline"); } });
+  assert.deepEqual(result, { ok: false, code: "replay_store_unavailable" });
+});
+
+test("rejects unknown signed fields instead of passing them to callers", async () => {
+  const result = await verify(makeEnvelope({ authorization: true }));
+  assert.deepEqual(result, { ok: false, code: "unknown_envelope_field" });
+});
+
+test("rejects malformed request identifiers", async () => {
+  const result = await verify(makeEnvelope({ request_id: "not-a-uuid" }));
+  assert.deepEqual(result, { ok: false, code: "invalid_version_or_request_id" });
+});
