@@ -87,3 +87,13 @@ test("fails closed when replay storage is unavailable", async () => {
   const result = await verify(makeEnvelope(), { consumeNonce: async () => { throw new Error("offline"); } });
   assert.deepEqual(result, { ok: false, code: "replay_store_unavailable" });
 });
+
+test("rejects unknown signed fields instead of passing them to callers", async () => {
+  const result = await verify(makeEnvelope({ authorization: true }));
+  assert.deepEqual(result, { ok: false, code: "unknown_envelope_field" });
+});
+
+test("rejects malformed request identifiers", async () => {
+  const result = await verify(makeEnvelope({ request_id: "not-a-uuid" }));
+  assert.deepEqual(result, { ok: false, code: "invalid_version_or_request_id" });
+});
