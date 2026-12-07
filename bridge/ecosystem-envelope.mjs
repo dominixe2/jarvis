@@ -57,9 +57,9 @@ export async function verifyActionEnvelope(
   if (!validString(envelope.resource, 512) || !SHA256.test(envelope.arguments_sha256)) return fail("invalid_resource_or_digest");
   if (!NONCE.test(envelope.nonce)) return fail("invalid_nonce");
   if (envelope.requested_risk !== undefined &&
-      !["low", "medium", "high", "critical"].includes(envelope.requested_risk)) return fail("invalid_requested_risk");
+      !["low", "elevated", "critical"].includes(envelope.requested_risk)) return fail("invalid_requested_risk");
   if (envelope.approval_reference !== undefined &&
-      !validString(envelope.approval_reference, 128)) return fail("invalid_approval_reference");
+      !(typeof envelope.approval_reference === "string" && envelope.approval_reference.length >= 16 && envelope.approval_reference.length <= 256)) return fail("invalid_approval_reference");
 
   const issuedAt = Date.parse(envelope.issued_at);
   const expiresAt = Date.parse(envelope.expires_at);
