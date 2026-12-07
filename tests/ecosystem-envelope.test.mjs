@@ -97,3 +97,20 @@ test("rejects malformed request identifiers", async () => {
   const result = await verify(makeEnvelope({ request_id: "not-a-uuid" }));
   assert.deepEqual(result, { ok: false, code: "invalid_version_or_request_id" });
 });
+
+
+test("rejects unknown nested issuer fields", async () => {
+  const result = await verify(makeEnvelope({ issuer: { device_id: "phone-01", module: "micro-helper", admin: true } }));
+  assert.deepEqual(result, { ok: false, code: "invalid_issuer" });
+});
+
+test("rejects unrecognized requested risk labels", async () => {
+  const result = await verify(makeEnvelope({ requested_risk: "trusted" }));
+  assert.deepEqual(result, { ok: false, code: "invalid_requested_risk" });
+});
+
+test("rejects unknown signature metadata", async () => {
+  const envelope = makeEnvelope();
+  envelope.signature.key_admin = true;
+  assert.deepEqual(await verify(envelope), { ok: false, code: "invalid_signature_metadata" });
+});
