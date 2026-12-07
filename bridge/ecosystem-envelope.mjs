@@ -4,7 +4,15 @@ const MODULES = new Set(["micro-helper", "jarvis", "vantaeon-os"]);
 const AUDIENCES = MODULES;
 const IDENTIFIER = /^[a-z][a-z0-9_.-]{1,95}$/;
 const NONCE = /^[A-Za-z0-9_-]{22,128}$/;
-const SHA256 = /^[a-f0-9]{64}$/;\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\nconst ENVELOPE_KEYS = new Set(["version", "request_id", "issued_at", "expires_at", "nonce", "issuer", "audience", "capability", "operation", "resource", "arguments_sha256", "requested_risk", "approval_reference", "signature"]);
+const SHA256 = /^[a-f0-9]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ENVELOPE_KEYS = new Set([
+  "version", "request_id", "issued_at", "expires_at", "nonce", "issuer",
+  "audience", "capability", "operation", "resource", "arguments_sha256",
+  "requested_risk", "approval_reference", "signature",
+]);
+const ISSUER_KEYS = new Set(["device_id", "module"]);
+const SIGNATURE_KEYS = new Set(["algorithm", "key_id", "value"]);
 
 function canonicalize(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -13,16 +21,19 @@ function canonicalize(value) {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalize(value[key])}`).join(",")}}`;
 }
 
-function hasOnlyKeys(value, allowed) {\n  return Object.keys(value).every((key) => allowed.has(key));\n}\n\nfunction validString(value, max) {
+function hasOnlyKeys(value, allowed) {
+  return Object.keys(value).every((key) => allowed.has(key));
+}
+
+function validString(value, max) {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
 /**
- * Verify the signed transport envelope only. This function does NOT authorize
- * the requested capability; callers must apply their own local trust policy.
+ * Verify transport authenticity only. This function never authorizes a
+ * capability: callers must independently apply local policy and consent.
  *
- * resolvePublicKey(keyId, deviceId, module) -> KeyObject | PEM
- * consumeNonce(deviceId, nonce, expiresAtMs) -> Promise<boolean> (atomic, durable)
+ * consumeNonce must atomically and durably consume (deviceId, nonce).
  */
 export async function verifyActionEnvelope(
   envelope,
@@ -30,16 +41,25 @@ export async function verifyActionEnvelope(
 ) {
   const fail = (code) => ({ ok: false, code });
   if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) return fail("invalid_envelope");
+  if (!hasOnlyKeys(envelope, ENVELOPE_KEYS)) return fail("unknown_envelope_field");
   if (typeof resolvePublicKey !== "function" || typeof consumeNonce !== "function") return fail("verifier_not_configured");
-  if (envelope.version !== 1 || !validString(envelope.request_id, 64)) return fail("invalid_version_or_request_id");
+  if (envelope.version !== 1 || typeof envelope.request_id !== "string" || !UUID.test(envelope.request_id)) {
+    return fail("invalid_version_or_request_id");
+  }
 
   const issuer = envelope.issuer;
-  if (!issuer || !validString(issuer.device_id, 128) || !MODULES.has(issuer.module)) return fail("invalid_issuer");
+  if (!issuer || typeof issuer !== "object" || Array.isArray(issuer) ||
+      !hasOnlyKeys(issuer, ISSUER_KEYS) ||
+      !validString(issuer.device_id, 128) || !MODULES.has(issuer.module)) return fail("invalid_issuer");
   if (!AUDIENCES.has(envelope.audience) || envelope.audience !== audience) return fail("wrong_audience");
   if (!validString(envelope.capability, 96) || !IDENTIFIER.test(envelope.capability)) return fail("invalid_capability");
   if (!validString(envelope.operation, 96) || !IDENTIFIER.test(envelope.operation)) return fail("invalid_operation");
   if (!validString(envelope.resource, 512) || !SHA256.test(envelope.arguments_sha256)) return fail("invalid_resource_or_digest");
   if (!NONCE.test(envelope.nonce)) return fail("invalid_nonce");
+  if (envelope.requested_risk !== undefined &&
+      !["low", "medium", "high", "critical"].includes(envelope.requested_risk)) return fail("invalid_requested_risk");
+  if (envelope.approval_reference !== undefined &&
+      !validString(envelope.approval_reference, 128)) return fail("invalid_approval_reference");
 
   const issuedAt = Date.parse(envelope.issued_at);
   const expiresAt = Date.parse(envelope.expires_at);
@@ -48,9 +68,9 @@ export async function verifyActionEnvelope(
       expiresAt <= issuedAt || expiresAt - issuedAt > maxLifetimeMs) return fail("invalid_time_window");
 
   const signature = envelope.signature;
-  if (!signature || typeof signature !== "object" || Array.isArray(signature) || !hasOnlyKeys(signature, new Set(["algorithm", "key_id", "value"])) || signature.algorithm !== "Ed25519" ||
-      !validString(signature.key_id, 128) ||
-      typeof signature.value !== "string" ||
+  if (!signature || typeof signature !== "object" || Array.isArray(signature) ||
+      !hasOnlyKeys(signature, SIGNATURE_KEYS) || signature.algorithm !== "Ed25519" ||
+      !validString(signature.key_id, 128) || typeof signature.value !== "string" ||
       !/^[A-Za-z0-9_-]{80,128}$/.test(signature.value)) return fail("invalid_signature_metadata");
 
   if (!(typeof argumentsBytes === "string" || Buffer.isBuffer(argumentsBytes) || argumentsBytes instanceof Uint8Array)) {
@@ -95,7 +115,6 @@ export async function verifyActionEnvelope(
     operation: envelope.operation,
     resource: envelope.resource,
     requestId: envelope.request_id,
-    // This value is informational only; the caller must recompute risk.
     requestedRisk: envelope.requested_risk ?? null,
   };
 }
