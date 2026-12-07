@@ -114,3 +114,14 @@ test("rejects unknown signature metadata", async () => {
   envelope.signature.key_admin = true;
   assert.deepEqual(await verify(envelope), { ok: false, code: "invalid_signature_metadata" });
 });
+
+
+test("matches the shared contract risk enum and rejects non-contract values", async () => {
+  const result = await verify(makeEnvelope({ requested_risk: "medium" }));
+  assert.deepEqual(result, { ok: false, code: "invalid_requested_risk" });
+});
+
+test("requires approval references to meet the shared contract minimum length", async () => {
+  const result = await verify(makeEnvelope({ approval_reference: "short" }));
+  assert.deepEqual(result, { ok: false, code: "invalid_approval_reference" });
+});
