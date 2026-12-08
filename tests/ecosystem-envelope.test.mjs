@@ -125,3 +125,18 @@ test("requires approval references to meet the shared contract minimum length", 
   const result = await verify(makeEnvelope({ approval_reference: "short" }));
   assert.deepEqual(result, { ok: false, code: "invalid_approval_reference" });
 });
+
+test("rejects permissive non-RFC3339 date strings", async () => {
+  const result = await verify(makeEnvelope({ issued_at: "December 7, 2026" }));
+  assert.deepEqual(result, { ok: false, code: "invalid_time_window" });
+});
+
+test("rejects non-finite or excessive verifier lifetime configuration", async () => {
+  const envelope = makeEnvelope();
+  assert.deepEqual(await verify(envelope, { maxLifetimeMs: Number.POSITIVE_INFINITY }), {
+    ok: false, code: "invalid_time_window",
+  });
+  assert.deepEqual(await verify(makeEnvelope(), { maxLifetimeMs: 600_000 }), {
+    ok: false, code: "invalid_time_window",
+  });
+});
