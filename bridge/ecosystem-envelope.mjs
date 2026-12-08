@@ -6,6 +6,7 @@ const IDENTIFIER = /^[a-z][a-z0-9_.-]{1,95}$/;
 const NONCE = /^[A-Za-z0-9_-]{22,128}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const RFC3339 = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$/;
 const ENVELOPE_KEYS = new Set([
   "version", "request_id", "issued_at", "expires_at", "nonce", "issuer",
@@ -62,6 +63,9 @@ export async function verifyActionEnvelope(
   if (envelope.approval_reference !== undefined &&
       !(typeof envelope.approval_reference === "string" && envelope.approval_reference.length >= 16 && envelope.approval_reference.length <= 256)) return fail("invalid_approval_reference");
 
+  if (!Number.isFinite(now) || !Number.isFinite(maxLifetimeMs) || maxLifetimeMs <= 0 || maxLifetimeMs > 300_000 ||
+      typeof envelope.issued_at !== "string" || !RFC3339.test(envelope.issued_at) ||
+      typeof envelope.expires_at !== "string" || !RFC3339.test(envelope.expires_at)) return fail("invalid_time_window");
   const issuedAt = Date.parse(envelope.issued_at);
   const expiresAt = Date.parse(envelope.expires_at);
   if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt) ||
