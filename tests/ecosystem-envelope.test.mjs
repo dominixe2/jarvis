@@ -140,3 +140,13 @@ test("rejects non-finite or excessive verifier lifetime configuration", async ()
     ok: false, code: "invalid_time_window",
   });
 });
+
+test("rejects impossible calendar dates instead of accepting Date.parse normalization", async () => {
+  const result = await verify(makeEnvelope({ issued_at: "2026-02-31T12:00:00Z" }));
+  assert.deepEqual(result, { ok: false, code: "invalid_time_window" });
+});
+
+test("rejects out-of-range clock fields in RFC3339 timestamps", async () => {
+  const result = await verify(makeEnvelope({ issued_at: "2026-12-09T25:00:00Z" }));
+  assert.deepEqual(result, { ok: false, code: "invalid_time_window" });
+});
