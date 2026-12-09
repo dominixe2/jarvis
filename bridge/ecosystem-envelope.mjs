@@ -30,6 +30,19 @@ function validString(value, max) {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
+function isValidRfc3339DateTime(value) {
+  if (typeof value !== "string" || !RFC3339.test(value)) return false;
+  const match = /^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})/.exec(value);
+  if (!match) return false;
+  const [, year, month, day, hour, minute, second] = match.map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day &&
+    hour <= 23 && minute <= 59 && second <= 59 &&
+    Number.isFinite(Date.parse(value));
+}
+
 /**
  * Verify transport authenticity only. This function never authorizes a
  * capability: callers must independently apply local policy and consent.
@@ -63,8 +76,8 @@ export async function verifyActionEnvelope(
       !(typeof envelope.approval_reference === "string" && envelope.approval_reference.length >= 16 && envelope.approval_reference.length <= 256)) return fail("invalid_approval_reference");
 
   if (!Number.isFinite(now) || !Number.isFinite(maxLifetimeMs) || maxLifetimeMs <= 0 || maxLifetimeMs > 300_000 ||
-      typeof envelope.issued_at !== "string" || !RFC3339.test(envelope.issued_at) ||
-      typeof envelope.expires_at !== "string" || !RFC3339.test(envelope.expires_at)) return fail("invalid_time_window");
+      !isValidRfc3339DateTime(envelope.issued_at) ||
+      !isValidRfc3339DateTime(envelope.expires_at)) return fail("invalid_time_window");
   const issuedAt = Date.parse(envelope.issued_at);
   const expiresAt = Date.parse(envelope.expires_at);
   if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt) ||
