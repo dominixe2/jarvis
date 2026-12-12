@@ -6,6 +6,7 @@ import {
   updateJob,
 } from './store.mjs'
 import { authorizeTool } from './policy.mjs'
+import { publishWorkspaceChanges } from './github.mjs'
 
 function boundedNumber(value, fallback, minimum, maximum, integer = false) {
   const parsed = Number(value)
@@ -97,14 +98,40 @@ async function runJob(job) {
     }
 
     if (hasCompletionMarker(finalResult)) {
+      let githubResult = null
+      if (process.env.BUILDPILOT_GITHUB_ENABLED === '1') {
+        try {
+          githubResult = await publishWorkspaceChanges({ workspace, job })
+        } catch (error) {
+          await updateJob(job.id, {
+            status: 'needs_attention',
+            sessionId,
+            lastError: safeErrorCode(error),
+            result: finalResult,
+          }, {
+            type: 'github_publish_failed',
+            message: 'GitHub publishing failed closed; no automatic merge or deployment was attempted.',
+          })
+          return
+        }
+      }
+
+      const reviewResult = githubResult?.published
+        ? finalResult + '\\n\\nDraft pull request: ' + githubResult.pullRequest.url
+        : githubResult?.reason === 'NO_CHANGES'
+          ? finalResult + '\\n\\nGitHub: no file changes were available to publish.'
+          : finalResult
+
       await updateJob(job.id, {
         status: 'needs_review',
         sessionId,
         lastError: null,
-        result: finalResult,
+        result: reviewResult,
       }, {
         type: 'awaiting_review',
-        message: 'Agent requested completion; a human must review and approve the result.',
+        message: githubResult?.published
+          ? 'Agent requested review and opened a draft GitHub pull request.'
+          : 'Agent requested completion; a human must review and approve the result.',
       })
       return
     }
