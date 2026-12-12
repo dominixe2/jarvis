@@ -117,9 +117,9 @@ async function runJob(job) {
       }
 
       const reviewResult = githubResult?.published
-        ? finalResult + '\\n\\nDraft pull request: ' + githubResult.pullRequest.url
+        ? finalResult + '\n\nDraft pull request: ' + githubResult.pullRequest.url
         : githubResult?.reason === 'NO_CHANGES'
-          ? finalResult + '\\n\\nGitHub: no file changes were available to publish.'
+          ? finalResult + '\n\nGitHub: no file changes were available to publish.'
           : finalResult
 
       await updateJob(job.id, {
