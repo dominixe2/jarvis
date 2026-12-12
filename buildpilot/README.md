@@ -87,3 +87,27 @@ Only a human approval changes needs_review to completed. This does not merge, pu
 5. Human review remains required before generated changes are merged or published.
 
 See ARCHITECTURE.md for the planned hosted design.
+
+
+## Optional GitHub draft-PR publisher
+
+The local worker can publish safe workspace additions and modifications as a **draft pull request**. It is disabled by default. It never merges, closes, deploys, publishes a release or changes repository settings.
+
+Create a fine-grained GitHub token restricted to the single target repository with only:
+- **Contents: Read and write** (create a branch and commit reviewed workspace files).
+- **Pull requests: Read and write** (open a draft PR).
+- **Metadata: Read** (repository lookup).
+
+Do not grant Actions, Administration, Secrets, Deployments or workflow permissions. Keep the token only in the worker's local environment; never put it in a repository file, browser variable or task prompt.
+
+PowerShell example:
+
+    $env:BUILDPILOT_GITHUB_ENABLED = "1"
+    $env:BUILDPILOT_GITHUB_TOKEN = "your-fine-grained-token"
+    $env:BUILDPILOT_GITHUB_REPO = "your-owner/your-repo"
+    $env:BUILDPILOT_GITHUB_BASE_BRANCH = "main"
+    node buildpilot/src/worker.mjs
+
+The publisher accepts only regular UTF-8 text additions/modifications from the configured Git workspace. It blocks secret-like paths, symlinks, binary files, deletions and oversized changes. It creates a branch named `buildpilot/<job-id>` and a draft PR. If publishing fails, the job is marked `needs_attention`; the worker does not silently report a successful GitHub publication.
+
+**Important:** BuildPilot path checks are not an OS sandbox. Run it under a dedicated low-privilege account and use a token restricted to one repository. Review the PR diff and CI results before approving or merging anything.
