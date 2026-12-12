@@ -27,6 +27,7 @@ test('collects only safe text modifications and new files', async () => {
 test('fails closed when a secret-like path is changed', async () => {
   await writeFile(join(root, '.env.local'), 'TOKEN=do-not-publish\n')
   await assert.rejects(collectWorkspaceChanges(root), /GITHUB_PROTECTED_PATH/)
+  await rm(join(root, '.env.local'), { force: true })
 })
 
 test('fails closed on deletions instead of silently omitting them', async () => {
