@@ -38,10 +38,20 @@ function validatePath(path) {
   return !SENSITIVE.test(path)
 }
 
-export async function collectWorkspaceChanges(workspace) {
+export async function collectWorkspaceChanges(workspace, { repo } = {}) {
   const root = await realpath(workspace).catch(() => { throw fail('WORKSPACE_INVALID') })
   const gitRoot = git(root, ['rev-parse', '--show-toplevel']).toString('utf8').trim()
   if (resolve(gitRoot) !== root) throw fail('WORKSPACE_NOT_GIT_ROOT')
+  if (repo) {
+    const remote = git(root, ['remote', 'get-url', 'origin']).toString('utf8').trim()
+    const normalized = remote
+      .replace(/^git@github\\.com:/i, 'https://github.com/')
+      .replace(/\\.git$/i, '')
+      .replace(/\\/$/, '')
+    if (normalized.toLowerCase() !== ('https://github.com/' + repo).toLowerCase()) {
+      throw fail('GITHUB_REMOTE_REPOSITORY_MISMATCH')
+    }
+  }
 
   const deletions = parsePaths(git(root, ['diff', '--name-only', '-z', '--diff-filter=D', 'HEAD', '--']))
   if (deletions.length) throw fail('GITHUB_DELETIONS_NOT_SUPPORTED')
@@ -121,7 +131,7 @@ export async function publishWorkspaceChanges({
   validateConfig({ token, repo, baseBranch })
   if (!job || typeof job.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(job.id)) throw fail('GITHUB_JOB_INVALID')
 
-  const changes = await collectWorkspaceChanges(workspace)
+  const changes = await collectWorkspaceChanges(workspace, { repo })
   if (!changes.length) return { published: false, reason: 'NO_CHANGES' }
 
   const [owner, name] = repo.split('/')
@@ -133,6 +143,9 @@ export async function publishWorkspaceChanges({
   const ref = await githubRequest(fetchImpl, token, prefix + '/git/ref/heads/' + encodeURIComponent(baseBranch).replace(/%2F/g, '/'))
   const baseSha = ref.object?.sha
   if (typeof baseSha !== 'string' || !/^[a-f0-9]{40}$/i.test(baseSha)) throw fail('GITHUB_BASE_REF_INVALID')
+  const workspaceRoot = await realpath(workspace).catch(() => { throw fail('WORKSPACE_INVALID') })
+  const localHead = git(workspaceRoot, ['rev-parse', 'HEAD']).toString('utf8').trim()
+  if (localHead !== baseSha) throw fail('GITHUB_WORKSPACE_BASE_MISMATCH')
   const baseCommit = await githubRequest(fetchImpl, token, prefix + '/git/commits/' + baseSha)
   const branch = 'buildpilot/' + job.id
 
