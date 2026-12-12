@@ -47,7 +47,7 @@ export async function collectWorkspaceChanges(workspace, { repo } = {}) {
     const normalized = remote
       .replace(/^git@github\.com:/i, 'https://github.com/')
       .replace(/\.git$/i, '')
-      .replace(/\\/$/, '')
+      .replace(/\/$/, '')
     if (normalized.toLowerCase() !== ('https://github.com/' + repo).toLowerCase()) {
       throw fail('GITHUB_REMOTE_REPOSITORY_MISMATCH')
     }
