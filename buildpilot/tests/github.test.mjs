@@ -11,6 +11,7 @@ await mkdir(join(root, 'src'))
 execFileSync('git', ['init', '-q'], { cwd: root })
 execFileSync('git', ['config', 'user.email', 'worker-test@example.invalid'], { cwd: root })
 execFileSync('git', ['config', 'user.name', 'BuildPilot Test'], { cwd: root })
+execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/owner/repo.git'], { cwd: root })
 await writeFile(join(root, 'README.md'), 'before\n')
 execFileSync('git', ['add', 'README.md'], { cwd: root })
 execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: root })
@@ -38,13 +39,14 @@ test('fails closed on deletions instead of silently omitting them', async () => 
 test('publishes a bounded draft PR using the configured repository only', async () => {
   await writeFile(join(root, 'README.md'), 'draft change\n')
   const calls = []
+  const fixtureHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
   const fetchImpl = async (url, options = {}) => {
     calls.push({ url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null })
     const path = new URL(String(url)).pathname
     let data = {}
     if (path === '/repos/owner/repo') data = { full_name: 'owner/repo', archived: false, disabled: false }
-    else if (path.endsWith('/git/ref/heads/main')) data = { object: { sha: 'a'.repeat(40) } }
-    else if (path.endsWith('/git/commits/' + 'a'.repeat(40))) data = { tree: { sha: 'b'.repeat(40) } }
+    else if (path.endsWith('/git/ref/heads/main')) data = { object: { sha: fixtureHead } }
+    else if (path.endsWith('/git/commits/' + fixtureHead)) data = { tree: { sha: 'b'.repeat(40) } }
     else if (path.endsWith('/git/blobs')) data = { sha: 'c'.repeat(40) }
     else if (path.endsWith('/git/trees')) data = { sha: 'd'.repeat(40) }
     else if (path.endsWith('/git/commits') && options.method === 'POST') data = { sha: 'e'.repeat(40) }
