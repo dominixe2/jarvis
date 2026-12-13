@@ -73,7 +73,13 @@ export async function verifyActionEnvelope(
   if (envelope.requested_risk !== undefined &&
       !["low", "elevated", "critical"].includes(envelope.requested_risk)) return fail("invalid_requested_risk");
   if (envelope.approval_reference !== undefined &&
-      !(typeof envelope.approval_reference === "string" && envelope.approval_reference.length >= 16 && envelope.approval_reference.length <= 256)) return fail("invalid_approval_reference");
+      !(typeof envelope.approval_reference === "string" && envelope.approval_reference.length >= 16 && envelope.approval_reference.length <= 256)) {
+    return fail("invalid_approval_reference");
+  }
+  // Match the canonical v1 JSON Schema. This is only structural validation:
+  // the receiver must still resolve and verify the approval against this exact request.
+  if (["elevated", "critical"].includes(envelope.requested_risk) &&
+      envelope.approval_reference === undefined) return fail("approval_reference_required");
 
   if (!Number.isFinite(now) || !Number.isFinite(maxLifetimeMs) || maxLifetimeMs <= 0 || maxLifetimeMs > 300_000 ||
       !isValidRfc3339DateTime(envelope.issued_at) ||
