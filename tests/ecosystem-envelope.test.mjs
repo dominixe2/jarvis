@@ -98,7 +98,6 @@ test("rejects malformed request identifiers", async () => {
   assert.deepEqual(result, { ok: false, code: "invalid_version_or_request_id" });
 });
 
-
 test("rejects unknown nested issuer fields", async () => {
   const result = await verify(makeEnvelope({ issuer: { device_id: "phone-01", module: "micro-helper", admin: true } }));
   assert.deepEqual(result, { ok: false, code: "invalid_issuer" });
@@ -114,7 +113,6 @@ test("rejects unknown signature metadata", async () => {
   envelope.signature.key_admin = true;
   assert.deepEqual(await verify(envelope), { ok: false, code: "invalid_signature_metadata" });
 });
-
 
 test("matches the shared contract risk enum and rejects non-contract values", async () => {
   const result = await verify(makeEnvelope({ requested_risk: "medium" }));
@@ -149,4 +147,24 @@ test("rejects impossible calendar dates instead of accepting Date.parse normaliz
 test("rejects out-of-range clock fields in RFC3339 timestamps", async () => {
   const result = await verify(makeEnvelope({ issued_at: "2026-12-09T25:00:00Z" }));
   assert.deepEqual(result, { ok: false, code: "invalid_time_window" });
+});
+
+test("rejects elevated requests without an approval reference", async () => {
+  const result = await verify(makeEnvelope({ requested_risk: "elevated" }));
+  assert.deepEqual(result, { ok: false, code: "approval_reference_required" });
+});
+
+test("rejects critical requests without an approval reference", async () => {
+  const result = await verify(makeEnvelope({ requested_risk: "critical" }));
+  assert.deepEqual(result, { ok: false, code: "approval_reference_required" });
+});
+
+test("accepts structurally valid approval metadata without authorizing the action", async () => {
+  const result = await verify(makeEnvelope({
+    requested_risk: "elevated",
+    approval_reference: "approval-ref-123456",
+  }));
+  assert.equal(result.ok, true);
+  assert.equal(result.requestedRisk, "elevated");
+  assert.equal("authorized" in result, false);
 });
