@@ -168,3 +168,18 @@ test("accepts structurally valid approval metadata without authorizing the actio
   assert.equal(result.requestedRisk, "elevated");
   assert.equal("authorized" in result, false);
 });
+
+
+test("does not consume a nonce when signature verification fails", async () => {
+  const validEnvelope = makeEnvelope();
+  const invalidEnvelope = structuredClone(validEnvelope);
+  invalidEnvelope.resource = "workspace:tampered";
+
+  const rejected = await verify(invalidEnvelope);
+  assert.deepEqual(rejected, { ok: false, code: "invalid_signature" });
+
+  // The same nonce remains usable by the authentic request. Only an
+  // authenticated envelope may reach the atomic replay-store boundary.
+  const accepted = await verify(validEnvelope);
+  assert.equal(accepted.ok, true);
+});
