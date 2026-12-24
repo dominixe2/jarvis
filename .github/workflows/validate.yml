@@ -5,8 +5,9 @@ on:
     - cron: '23 6 * * 1'
   push:
     branches: [main]
+  # Stacked security/integration PRs often target another PR branch rather
+  # than main. Validate those heads too; otherwise their tests never run.
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
