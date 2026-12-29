@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import { verifyActionEnvelope } from "../bridge/ecosystem-envelope.mjs";
+import { verifyActionEnvelope, verifyVantaeonActionEnvelopeV1 } from "../bridge/ecosystem-envelope.mjs";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const args = Buffer.from('{"text":"hello"}');
@@ -149,7 +149,7 @@ test("rejects out-of-range clock fields in RFC3339 timestamps", async () => {
   assert.deepEqual(result, { ok: false, code: "invalid_time_window" });
 });
 
-test("rejects the newer action-envelope proposal until an explicit compatible adapter exists", async () => {
+test("keeps the legacy verifier from accepting the canonical action-envelope format", async () => {
   const proposedV1 = {
     protocol: "vantaeon.action-envelope/1",
     request_id: randomUUID(),
@@ -170,7 +170,6 @@ test("rejects the newer action-envelope proposal until an explicit compatible ad
 });
 
 
-import { verifyVantaeonActionEnvelopeV1 } from "../bridge/ecosystem-envelope.mjs";
 
 const canonicalSeen = new Set();
 function makeCanonicalEnvelope(overrides = {}) {
