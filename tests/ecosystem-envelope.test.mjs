@@ -272,3 +272,20 @@ test("preserves confirmation reference as metadata, not an authorization grant",
   assert.equal(result.action.confirmationReference, "approval-123456789");
   assert.equal("authorized" in result, false);
 });
+
+
+test("rejects oversized canonical action envelopes before nonce consumption", async () => {
+  let consumed = false;
+  const result = await verifyCanonical(makeCanonicalEnvelope({
+    action: {
+      name: "assistant.read",
+      capability: "read",
+      risk: "low",
+      arguments: { payload: "x".repeat(66_000) },
+    },
+  }), {
+    consumeNonce: async () => { consumed = true; return true; },
+  });
+  assert.deepEqual(result, { ok: false, code: "envelope_too_large" });
+  assert.equal(consumed, false);
+});
