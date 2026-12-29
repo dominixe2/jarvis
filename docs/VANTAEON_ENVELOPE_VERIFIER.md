@@ -1,17 +1,21 @@
 # VANTAEON envelope verifier (JARVIS adapter)
 
-JARVIS implements a transport-level Ed25519 verifier for the signed action-envelope contract proposed in [Micro Helper PR #75](https://github.com/dominixe2/springtrap-/pull/75). The adapter is deliberately separate from route dispatch until device pairing and a durable replay store are wired into the local bridge.
+JARVIS contains two deliberately separate transport-verification paths while the repositories converge on one canonical protocol:
 
-- `verifyActionEnvelope` checks audience, issuer metadata, strict RFC 3339 timestamps, bounded verifier lifetime, SHA-256 argument binding, Ed25519 signature and one-time nonce consumption.
-- The nonce store must be atomic and durable across processes. An in-memory Set is suitable only for unit tests.
-- The function returns an authenticated principal and requested capability; it never returns `authorized: true`.
-- The caller must independently evaluate capability/resource/risk and require explicit user approval for elevated operations.
-- The request signature uses recursively key-sorted JSON for the current constrained envelope. Production interoperability must use a conforming RFC 8785 implementation and cross-language test vectors before release.
+- `verifyVantaeonActionEnvelopeV1` implements the current signed action-envelope shape proposed in [Micro Helper PR #79](https://github.com/dominixe2/springtrap-/pull/79): `protocol`, product-module issuer, integer epoch timestamps and a nested action.
+- `verifyActionEnvelope` retains the earlier [PR #75](https://github.com/dominixe2/springtrap-/pull/75) proposal as a legacy compatibility path. It must not be used as the current cross-repository v1 adapter.
+- [Micro Helper PR #77](https://github.com/dominixe2/springtrap-/pull/77) defines the outer assistant-message envelope (source/target/message kind). It is complementary to the signed action envelope, not a competing action schema.
 
-## Contract alignment status
+## Security boundary
 
-Micro Helper PR #79 proposes a different wire shape under the same v1 label (`protocol`, string `issuer`, integer timestamps and nested `action`) from the v1 shape currently consumed here (`version`, structured `issuer`, RFC 3339 timestamps and top-level capability/operation). The verifier intentionally rejects the PR #79 shape as an unknown-field request. This is a fail-closed compatibility guard, not support for both formats.
+Both verifier functions authenticate transport metadata only. They never authorize a capability, execute an action or infer user consent. A caller must independently resolve a locally paired key, enforce audience and operation policy, check a revocable least-privilege grant, recompute risk and bind any human confirmation to the exact operation.
 
-Do not silently accept either shape or infer compatibility from the shared “v1” label. Before adoption, the maintainers must designate one canonical schema, publish RFC 8785 signing fixtures and align the Micro Helper and JARVIS verifier tests. Keep this adapter out of live routes until that cross-repository gate passes.
+- Ed25519 signatures are checked over the envelope with the `signature` member omitted.
+- The nonce callback must atomically and durably consume the issuer/nonce pair across processes. An in-memory Set is suitable only for unit tests.
+- The functions return a principal and a sanitized action summary; they do not return `authorized: true`.
+- The current canonical adapter uses recursively key-sorted JSON. RFC 8785 cross-language signing fixtures and duplicate-key rejection at the raw JSON parsing boundary are still required before production interoperability.
+- `confirmation_ref` is untrusted metadata, not proof of approval.
 
-Not yet integrated into the live bridge; no pairing UI, persistent public-key registry, durable nonce store, or OS transport is claimed.
+## Rollout blockers
+
+Neither adapter is connected to live bridge routes. Pairing/key rotation/revocation, persistent public-key registry, durable replay storage, receiver-side capability policy, raw JSON duplicate-key checks and Micro Helper/JARVIS shared fixtures remain outstanding. Keep the VANTAEON OS bridge disabled until those gates and OS-side QEMU tests pass.
