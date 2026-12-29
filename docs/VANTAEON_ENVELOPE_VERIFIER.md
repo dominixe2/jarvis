@@ -10,7 +10,7 @@ JARVIS contains two deliberately separate transport-verification paths while the
 
 Both verifier functions authenticate transport metadata only. They never authorize a capability, execute an action or infer user consent. A caller must independently resolve a locally paired key, enforce audience and operation policy, check a revocable least-privilege grant, recompute risk and bind any human confirmation to the exact operation.
 
-- Ed25519 signatures are checked over the envelope with the `signature` member omitted.
+- Ed25519 signatures are checked over the envelope with the `signature` member omitted; canonical payloads above 65,536 UTF-8 bytes are rejected.
 - The nonce callback must atomically and durably consume the issuer/nonce pair across processes. An in-memory Set is suitable only for unit tests.
 - The functions return a principal and a sanitized action summary; they do not return `authorized: true`.
 - The current canonical adapter uses recursively key-sorted JSON. RFC 8785 cross-language signing fixtures and duplicate-key rejection at the raw JSON parsing boundary are still required before production interoperability.
