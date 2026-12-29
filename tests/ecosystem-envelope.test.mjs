@@ -168,3 +168,108 @@ test("rejects the newer action-envelope proposal until an explicit compatible ad
   };
   assert.deepEqual(await verify(proposedV1), { ok: false, code: "unknown_envelope_field" });
 });
+
+
+import { verifyVantaeonActionEnvelopeV1 } from "../bridge/ecosystem-envelope.mjs";
+
+const canonicalSeen = new Set();
+function makeCanonicalEnvelope(overrides = {}) {
+  const base = {
+    protocol: "vantaeon.action-envelope/1",
+    request_id: randomUUID(),
+    issuer: "micro-helper",
+    audience: "jarvis",
+    issued_at: Math.floor(now / 1000) - 1,
+    expires_at: Math.floor(now / 1000) + 30,
+    nonce: randomBytes(24).toString("base64url"),
+    action: {
+      name: "assistant.read",
+      capability: "read",
+      risk: "low",
+      arguments: { scope: "status" },
+    },
+    ...overrides,
+  };
+  const canonical = (value) => value === null || typeof value !== "object"
+    ? JSON.stringify(value)
+    : Array.isArray(value) ? \`[\${value.map(canonical).join(",")}]\`
+      : \`{\${Object.keys(value).sort().map((key) => \`\${JSON.stringify(key)}:\${canonical(value[key])}\`).join(",")}}\`;
+  const value = sign(null, Buffer.from(canonical(base)), privateKey).toString("base64url");
+  return { ...base, signature: { algorithm: "Ed25519", key_id: "phone-key-1", value } };
+}
+async function verifyCanonical(envelope, options = {}) {
+  return verifyVantaeonActionEnvelopeV1(envelope, {
+    audience: "jarvis",
+    now,
+    resolvePublicKey: async (keyId, issuer, target) =>
+      keyId === "phone-key-1" && issuer === "micro-helper" && target === "jarvis" ? publicKey : null,
+    consumeNonce: async (issuer, nonce) => {
+      const key = issuer + ":" + nonce;
+      if (canonicalSeen.has(key)) return false;
+      canonicalSeen.add(key);
+      return true;
+    },
+    ...options,
+  });
+}
+
+test("accepts a valid canonical action envelope without granting authorization", async () => {
+  const result = await verifyCanonical(makeCanonicalEnvelope());
+  assert.equal(result.ok, true);
+  assert.equal(result.principal.module, "micro-helper");
+  assert.equal(result.action.capability, "read");
+  assert.equal("authorized" in result, false);
+});
+
+test("rejects canonical action envelopes for the wrong audience", async () => {
+  const result = await verifyCanonical(makeCanonicalEnvelope({ audience: "vantaeon-os" }));
+  assert.deepEqual(result, { ok: false, code: "wrong_issuer_or_audience" });
+});
+
+test("rejects expired canonical action envelopes", async () => {
+  const result = await verifyCanonical(makeCanonicalEnvelope({
+    expires_at: Math.floor(now / 1000) - 1,
+  }));
+  assert.deepEqual(result, { ok: false, code: "invalid_time_window" });
+});
+
+test("rejects replayed canonical action nonces", async () => {
+  const envelope = makeCanonicalEnvelope();
+  assert.equal((await verifyCanonical(envelope)).ok, true);
+  assert.deepEqual(await verifyCanonical(envelope), { ok: false, code: "replayed_nonce" });
+});
+
+test("rejects unknown canonical action fields", async () => {
+  const result = await verifyCanonical(makeCanonicalEnvelope({
+    action: { name: "assistant.read", capability: "read", risk: "low", arguments: {}, admin: true },
+  }));
+  assert.deepEqual(result, { ok: false, code: "invalid_action" });
+});
+
+test("rejects a malformed canonical action signature", async () => {
+  const envelope = makeCanonicalEnvelope();
+  envelope.signature.value = randomBytes(64).toString("base64url");
+  assert.deepEqual(await verifyCanonical(envelope), { ok: false, code: "invalid_signature" });
+});
+
+test("fails closed when the canonical nonce store is unavailable", async () => {
+  const result = await verifyCanonical(makeCanonicalEnvelope(), {
+    consumeNonce: async () => { throw new Error("offline"); },
+  });
+  assert.deepEqual(result, { ok: false, code: "replay_store_unavailable" });
+});
+
+test("preserves confirmation reference as metadata, not an authorization grant", async () => {
+  const result = await verifyCanonical(makeCanonicalEnvelope({
+    action: {
+      name: "files.update",
+      capability: "update",
+      risk: "high",
+      arguments: { path: "notes.txt" },
+      confirmation_ref: "approval-123456789",
+    },
+  }));
+  assert.equal(result.ok, true);
+  assert.equal(result.action.confirmationReference, "approval-123456789");
+  assert.equal("authorized" in result, false);
+});
