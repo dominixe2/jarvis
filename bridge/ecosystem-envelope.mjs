@@ -108,10 +108,12 @@ export async function verifyActionEnvelope(
   delete unsigned.signature;
   let valid = false;
   try {
+    const signingPayload = canonicalize(unsigned);
+    if (Buffer.byteLength(signingPayload, "utf8") > 65_536) return fail("envelope_too_large");
     const sigBytes = Buffer.from(signature.value, "base64url");
     valid = sigBytes.length === 64 &&
       sigBytes.toString("base64url") === signature.value &&
-      verifySignature(null, Buffer.from(canonicalize(unsigned)), publicKey, sigBytes);
+      verifySignature(null, Buffer.from(signingPayload), publicKey, sigBytes);
   } catch {
     valid = false;
   }
