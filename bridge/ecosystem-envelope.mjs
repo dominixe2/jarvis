@@ -135,3 +135,111 @@ export async function verifyActionEnvelope(
     requestedRisk: envelope.requested_risk ?? null,
   };
 }
+
+
+const ACTION_ENVELOPE_V1_KEYS = new Set([
+  "protocol", "request_id", "issuer", "audience", "issued_at", "expires_at",
+  "nonce", "action", "signature",
+]);
+const ACTION_V1_KEYS = new Set(["name", "capability", "risk", "arguments", "confirmation_ref"]);
+const ACTION_CAPABILITIES = new Set([
+  "read", "create", "update", "send", "share", "delete", "execute", "install", "security", "deploy",
+]);
+const ACTION_RISKS = new Set(["low", "moderate", "high", "critical"]);
+const ACTION_NAME = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/;
+
+/**
+ * Verify the current Micro Helper PR #79 action-envelope proposal.
+ * Authentication is not authorization: this function never grants a tool,
+ * capability or consent. Nonce consumption must be atomic and durable.
+ */
+export async function verifyVantaeonActionEnvelopeV1(
+  envelope,
+  { resolvePublicKey, consumeNonce, audience, now = Date.now(), maxLifetimeMs = 60_000 } = {},
+) {
+  const fail = (code) => ({ ok: false, code });
+  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) return fail("invalid_envelope");
+  if (!hasOnlyKeys(envelope, ACTION_ENVELOPE_V1_KEYS)) return fail("unknown_envelope_field");
+  if (typeof resolvePublicKey !== "function" || typeof consumeNonce !== "function") return fail("verifier_not_configured");
+  if (envelope.protocol !== "vantaeon.action-envelope/1" ||
+      typeof envelope.request_id !== "string" || !UUID.test(envelope.request_id)) {
+    return fail("invalid_version_or_request_id");
+  }
+  if (!MODULES.has(envelope.issuer) || envelope.audience !== audience || !AUDIENCES.has(envelope.audience)) {
+    return fail("wrong_issuer_or_audience");
+  }
+  if (!Number.isSafeInteger(now) || !Number.isFinite(maxLifetimeMs) ||
+      maxLifetimeMs <= 0 || maxLifetimeMs > 60_000 ||
+      !Number.isSafeInteger(envelope.issued_at) || envelope.issued_at < 0 ||
+      !Number.isSafeInteger(envelope.expires_at) || envelope.expires_at < 0) {
+    return fail("invalid_time_window");
+  }
+  const issuedAt = envelope.issued_at * 1000;
+  const expiresAt = envelope.expires_at * 1000;
+  if (issuedAt > now + 30_000 || expiresAt <= now ||
+      expiresAt <= issuedAt || expiresAt - issuedAt > maxLifetimeMs) {
+    return fail("invalid_time_window");
+  }
+  if (typeof envelope.nonce !== "string" || !NONCE.test(envelope.nonce)) return fail("invalid_nonce");
+
+  const action = envelope.action;
+  if (!action || typeof action !== "object" || Array.isArray(action) ||
+      !hasOnlyKeys(action, ACTION_V1_KEYS)) return fail("invalid_action");
+  if (typeof action.name !== "string" || !ACTION_NAME.test(action.name) ||
+      !ACTION_CAPABILITIES.has(action.capability) || !ACTION_RISKS.has(action.risk) ||
+      !action.arguments || typeof action.arguments !== "object" || Array.isArray(action.arguments)) {
+    return fail("invalid_action");
+  }
+  if (action.confirmation_ref !== undefined && !validString(action.confirmation_ref, 256)) {
+    return fail("invalid_confirmation_reference");
+  }
+
+  const signature = envelope.signature;
+  if (!signature || typeof signature !== "object" || Array.isArray(signature) ||
+      !hasOnlyKeys(signature, SIGNATURE_KEYS) || signature.algorithm !== "Ed25519" ||
+      !validString(signature.key_id, 128) || typeof signature.value !== "string" ||
+      !/^[A-Za-z0-9_-]{80,128}$/.test(signature.value)) {
+    return fail("invalid_signature_metadata");
+  }
+
+  let publicKey;
+  try {
+    publicKey = await resolvePublicKey(signature.key_id, envelope.issuer, envelope.audience);
+  } catch {
+    return fail("key_lookup_failed");
+  }
+  if (!publicKey) return fail("unknown_signing_key");
+
+  const unsigned = { ...envelope };
+  delete unsigned.signature;
+  let valid = false;
+  try {
+    const sigBytes = Buffer.from(signature.value, "base64url");
+    valid = sigBytes.length === 64 &&
+      sigBytes.toString("base64url") === signature.value &&
+      verifySignature(null, Buffer.from(canonicalize(unsigned)), publicKey, sigBytes);
+  } catch {
+    valid = false;
+  }
+  if (!valid) return fail("invalid_signature");
+
+  let nonceAccepted = false;
+  try {
+    nonceAccepted = await consumeNonce(envelope.issuer, envelope.nonce, expiresAt);
+  } catch {
+    return fail("replay_store_unavailable");
+  }
+  if (!nonceAccepted) return fail("replayed_nonce");
+
+  return {
+    ok: true,
+    principal: { module: envelope.issuer },
+    requestId: envelope.request_id,
+    action: {
+      name: action.name,
+      capability: action.capability,
+      requestedRisk: action.risk,
+      confirmationReference: action.confirmation_ref ?? null,
+    },
+  };
+}
