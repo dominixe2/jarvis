@@ -98,7 +98,6 @@ test("rejects malformed request identifiers", async () => {
   assert.deepEqual(result, { ok: false, code: "invalid_version_or_request_id" });
 });
 
-
 test("rejects unknown nested issuer fields", async () => {
   const result = await verify(makeEnvelope({ issuer: { device_id: "phone-01", module: "micro-helper", admin: true } }));
   assert.deepEqual(result, { ok: false, code: "invalid_issuer" });
@@ -114,7 +113,6 @@ test("rejects unknown signature metadata", async () => {
   envelope.signature.key_admin = true;
   assert.deepEqual(await verify(envelope), { ok: false, code: "invalid_signature_metadata" });
 });
-
 
 test("matches the shared contract risk enum and rejects non-contract values", async () => {
   const result = await verify(makeEnvelope({ requested_risk: "medium" }));
@@ -149,4 +147,24 @@ test("rejects impossible calendar dates instead of accepting Date.parse normaliz
 test("rejects out-of-range clock fields in RFC3339 timestamps", async () => {
   const result = await verify(makeEnvelope({ issued_at: "2026-12-09T25:00:00Z" }));
   assert.deepEqual(result, { ok: false, code: "invalid_time_window" });
+});
+
+test("rejects the newer action-envelope proposal until an explicit compatible adapter exists", async () => {
+  const proposedV1 = {
+    protocol: "vantaeon.action-envelope/1",
+    request_id: randomUUID(),
+    issuer: "micro-helper",
+    audience: "jarvis",
+    issued_at: Math.floor(now / 1000),
+    expires_at: Math.floor(now / 1000) + 30,
+    nonce: randomBytes(24).toString("base64url"),
+    action: {
+      name: "assistant.read",
+      capability: "read",
+      risk: "low",
+      arguments: {},
+    },
+    signature: { algorithm: "Ed25519", key_id: "phone-key-1", value: randomBytes(64).toString("base64url") },
+  };
+  assert.deepEqual(await verify(proposedV1), { ok: false, code: "unknown_envelope_field" });
 });
