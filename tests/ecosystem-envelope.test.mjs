@@ -289,3 +289,38 @@ test("rejects oversized canonical action envelopes before nonce consumption", as
   assert.deepEqual(result, { ok: false, code: "envelope_too_large" });
   assert.equal(consumed, false);
 });
+
+
+test("rejects lone UTF-16 surrogates before consuming the canonical nonce", async () => {
+  let consumed = false;
+  const result = await verifyCanonical(makeCanonicalEnvelope({
+    action: {
+      name: "assistant.read",
+      capability: "read",
+      risk: "low",
+      arguments: { text: "\\uD800" },
+    },
+  }), {
+    consumeNonce: async () => { consumed = true; return true; },
+  });
+  assert.deepEqual(result, { ok: false, code: "invalid_signature" });
+  assert.equal(consumed, false);
+});
+
+test("rejects sparse arrays in canonical action arguments before nonce consumption", async () => {
+  let consumed = false;
+  const sparse = [];
+  sparse.length = 1;
+  const result = await verifyCanonical(makeCanonicalEnvelope({
+    action: {
+      name: "assistant.read",
+      capability: "read",
+      risk: "low",
+      arguments: { values: sparse },
+    },
+  }), {
+    consumeNonce: async () => { consumed = true; return true; },
+  });
+  assert.deepEqual(result, { ok: false, code: "invalid_signature" });
+  assert.equal(consumed, false);
+});
