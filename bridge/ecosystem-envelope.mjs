@@ -15,11 +15,48 @@ const ENVELOPE_KEYS = new Set([
 const ISSUER_KEYS = new Set(["device_id", "module"]);
 const SIGNATURE_KEYS = new Set(["algorithm", "key_id", "value"]);
 
+function assertWellFormedUnicode(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xDC00 && next <= 0xDFFF)) throw new TypeError("invalid_unicode");
+      index += 1;
+    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+      throw new TypeError("invalid_unicode");
+    }
+  }
+}
+
 function canonicalize(value) {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalize).join(",")}]`;
+  if (value === null || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "string") {
+    assertWellFormedUnicode(value);
+    return JSON.stringify(value);
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new TypeError("invalid_number");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    const items = [];
+    for (let index = 0; index < value.length; index += 1) {
+      if (!Object.hasOwn(value, index)) throw new TypeError("sparse_array");
+      items.push(canonicalize(value[index]));
+    }
+    return `[${items.join(",")}]`;
+  }
+  if (typeof value !== "object" || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
+    throw new TypeError("non_json_object");
+  }
+  if (Object.getOwnPropertySymbols(value).length > 0) throw new TypeError("symbol_key");
   const keys = Object.keys(value).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalize(value[key])}`).join(",")}}`;
+  return `{${keys.map((key) => {
+    assertWellFormedUnicode(key);
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !Object.hasOwn(descriptor, "value")) throw new TypeError("accessor_property");
+    return `${JSON.stringify(key)}:${canonicalize(descriptor.value)}`;
+  }).join(",")}}`;
 }
 
 function hasOnlyKeys(value, allowed) {
