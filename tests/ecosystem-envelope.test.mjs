@@ -289,3 +289,69 @@ test("rejects oversized canonical action envelopes before nonce consumption", as
   assert.deepEqual(result, { ok: false, code: "envelope_too_large" });
   assert.equal(consumed, false);
 });
+
+
+test("rejects lone UTF-16 surrogates before consuming the canonical nonce", async () => {
+  let consumed = false;
+  const result = await verifyCanonical(makeCanonicalEnvelope({
+    action: {
+      name: "assistant.read",
+      capability: "read",
+      risk: "low",
+      arguments: { text: "\uD800" },
+    },
+  }), {
+    consumeNonce: async () => { consumed = true; return true; },
+  });
+  assert.deepEqual(result, { ok: false, code: "invalid_signature" });
+  assert.equal(consumed, false);
+});
+
+test("rejects sparse arrays in canonical action arguments before nonce consumption", async () => {
+  let consumed = false;
+  const sparse = [];
+  sparse.length = 1;
+  const result = await verifyCanonical(makeCanonicalEnvelope({
+    action: {
+      name: "assistant.read",
+      capability: "read",
+      risk: "low",
+      arguments: { values: sparse },
+    },
+  }), {
+    consumeNonce: async () => { consumed = true; return true; },
+  });
+  assert.deepEqual(result, { ok: false, code: "invalid_signature" });
+  assert.equal(consumed, false);
+});
+
+
+test("rejects non-finite numbers before consuming the canonical nonce", async () => {
+  let consumed = false;
+  const result = await verifyCanonical(makeCanonicalEnvelope({
+    action: { name: "assistant.read", capability: "read", risk: "low", arguments: { value: Number.NaN } },
+  }), { consumeNonce: async () => { consumed = true; return true; } });
+  assert.deepEqual(result, { ok: false, code: "invalid_signature" });
+  assert.equal(consumed, false);
+});
+
+test("rejects accessor properties without invoking the getter", async () => {
+  let invoked = false;
+  const envelope = makeCanonicalEnvelope();
+  Object.defineProperty(envelope.action.arguments, "unsafe", {
+    enumerable: true,
+    get() { invoked = true; return "value"; },
+  });
+  const result = await verifyCanonical(envelope, { consumeNonce: async () => true });
+  assert.deepEqual(result, { ok: false, code: "invalid_signature" });
+  assert.equal(invoked, false);
+});
+
+test("rejects symbol-keyed action arguments before consuming the nonce", async () => {
+  let consumed = false;
+  const envelope = makeCanonicalEnvelope();
+  envelope.action.arguments[Symbol("hidden")] = "value";
+  const result = await verifyCanonical(envelope, { consumeNonce: async () => { consumed = true; return true; } });
+  assert.deepEqual(result, { ok: false, code: "invalid_signature" });
+  assert.equal(consumed, false);
+});
