@@ -4,9 +4,12 @@ on:
   schedule:
     - cron: '23 6 * * 1'
   push:
-    branches: [main]
+    branches:
+      - main
+      - 'integration/**'
+  # Validate every PR target, including stacked ecosystem integration branches.
+  # Do not constrain this event to main: stacked PRs otherwise receive no checks.
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
